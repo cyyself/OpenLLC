@@ -64,9 +64,16 @@ class SnoopUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
     (s.bits.opcode === ReadNotSharedDirty || s.bits.opcode === ReadUnique || s.bits.opcode === MakeUnique)
   )).asUInt
   def snpConflict(a: Task): Bool = snpConflictMask(a).orR
+  // A replacement snoop also waits while any response entry for the same line is live, so it is ordered after
+  // that transaction instead of overlapping it: e.g. after the request snoop of a CleanShared, or before a
+  // CopyBack's CompDBIDResp, which may not be sent while a snoop to the line is pending (CHI E.b 4.11.2).
+  // It is a level check, re-evaluated every cycle on the flow and on the buffered path.
+  def snpPendingConflict(a: Task): Bool = VecInit(io.respInfo.map(s =>
+    s.valid && a.replSnp && sameAddr(a, s.bits)
+  )).asUInt.orR
 
   // flow not allowed when arbiter output is valid, or entries might starve
-  val canFlow = !snpConflict(in.bits) && !arbValid
+  val canFlow = !snpConflict(in.bits) && !snpPendingConflict(in.bits) && !arbValid
   val doFlow = canFlow && out.ready
 
   /* Alloc */
@@ -103,7 +110,7 @@ class SnoopUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
   /* Issue */
   // once fired at issueArb, it is ok to enter TXSNP without conflict
   issueArb.io.in.zip(buffer).foreach { case (in, e) =>
-    in.valid := e.valid && e.ready
+    in.valid := e.valid && e.ready && !snpPendingConflict(e.task)
     in.bits := e.task
   }
   issueArb.io.out.ready := out.ready
