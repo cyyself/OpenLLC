@@ -33,13 +33,18 @@ class MMIODiverger(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
   })
 
   def reqFromMMIO(req: CHIREQ): Bool = req.txnID(TXNID_WIDTH - 1)
-  def datFromMMIO(dat: CHIDAT): Bool = dat.opcode === NonCopyBackWrData
+  // The cache slices take only CopyBack and snoop response data. Any other write data from an RN
+  // (NonCopyBackWrData, WriteDataCancel, NCBWrDataCompAck) belongs to an MMIO write; its TxnID is the SN's DBID.
+  def datFromMMIO(dat: CHIDAT): Bool = !(dat.opcode === CopyBackWrData || isSnpRespDataX(dat.opcode))
 
   val mmioReqArb = Module(new FastArbiter(new CHIREQ(), numRNs))
   val mmioDatArb = Module(new FastArbiter(new CHIDAT(), numRNs))
   val receiptQueue = Module(new Queue(new CHIRSP(), entries = numRNs, pipe = true, flow = true))
 
-  receiptQueue.io.enq.valid := io.out.uncache.tx.req.fire && io.out.uncache.tx.req.bits.opcode === ReadNoSnp
+  // Order is cleared towards the SN, so the HN returns the ReadReceipt itself. Only a ReadNoSnp that asked
+  // for order gets one (CHI E.b 2.8.5).
+  receiptQueue.io.enq.valid := io.out.uncache.tx.req.fire && io.out.uncache.tx.req.bits.opcode === ReadNoSnp &&
+    mmioReqArb.io.out.bits.order =/= OrderEncodings.None
   receiptQueue.io.enq.bits := {
     val receipt = WireInit(0.U.asTypeOf(new CHIRSP()))
     receipt.opcode := ReadReceipt
@@ -100,6 +105,9 @@ class MMIODiverger(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
   io.out.uncache.tx.req.valid := mmioReqArb.io.out.valid && receiptQueue.io.enq.ready
   io.out.uncache.tx.req.bits := mmioReqArb.io.out.bits
   io.out.uncache.tx.req.bits.order := OrderEncodings.None
+  // An MMIO CompAck carries the SN's DBID as its TxnID, which cannot be told apart from a cache reqID, so it
+  // would be delivered to a cache slice
+  assert(!(mmioReqArb.io.out.fire && mmioReqArb.io.out.bits.expCompAck), "MMIO request with ExpCompAck is not supported")
   io.out.uncache.tx.dat.valid := mmioDatArb.io.out.valid
   io.out.uncache.tx.dat.bits := mmioDatArb.io.out.bits
 

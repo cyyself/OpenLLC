@@ -149,7 +149,8 @@ class SNLinkMonitor(implicit p: Parameters) extends LLCModule with HasCHIOpcodes
   })
 
   def reqFromMMIO(req: CHIREQ): Bool = req.txnID(TXNID_WIDTH - 1)
-  def datFromMMIO(dat: CHIDAT): Bool = dat.opcode === NonCopyBackWrData
+  // Data to the SN is this HN's NonCopyBackWrData or MMIO write data from an RN; both keep their SrcID
+  def datFromMMIO(dat: CHIDAT): Bool = !(dat.opcode === CopyBackWrData || isSnpRespDataX(dat.opcode))
 
   val txState = RegInit(LinkStates.STOP)
   val rxState = RegInit(LinkStates.STOP)
