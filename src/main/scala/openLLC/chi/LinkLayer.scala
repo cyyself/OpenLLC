@@ -74,9 +74,12 @@ class RNLinkMonitor(implicit p: Parameters) extends LLCModule {
   val txState = RegInit(LinkStates.STOP)
   val rxState = RegInit(LinkStates.STOP)
 
-  // Record the upstream request node's ID
-  val rnID = RegEnable(rxOut.req.flit.asTypeOf(new CHIREQ()).elements.filter(_._1 == "srcID").head._2,
-    0.U(NODEID_WIDTH.W), rxOut.req.flitv)
+  // Record the upstream request node's ID from the requests as LCredit2Decoupled decodes them (it also drops
+  // LCrdReturn flits). The raw flit is packed with the first field at the LSB, so asTypeOf cannot decode it.
+  // A response can leave on the clock edge that takes the RN's first request (MMIODiverger's ReadReceipt queue is
+  // flow-through), so take the ID of a request that is being taken from the request itself.
+  val rnIDReg = RegEnable(rxIn.req.bits.srcID, 0.U(NODEID_WIDTH.W), rxIn.req.fire)
+  val rnID = Mux(rxIn.req.fire, rxIn.req.bits.srcID, rnIDReg)
 
   Seq(txState, rxState).zip(MixedVecInit(Seq(txOut, rxOut))).foreach { case (state, link) =>
     state := MuxLookup(Cat(link.linkactivereq, link.linkactiveack), LinkStates.STOP)(Seq(
