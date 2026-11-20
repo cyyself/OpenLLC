@@ -191,13 +191,14 @@ class MainPipe(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
     * 2. exclusive request where requestor does not have the required block 
     *    or peer-RNs have required block
     * 3. release request where requester has the required block
-    * 4. invalid request where peer-RNs have required block
+    * 4. invalid request where the requester or peer-RNs have required block (the requester has gone to I
+    *    before a CleanInvalid/MakeInvalid, CHI E.b 4.7.2, so its bit is cleared as for a release)
     */
   clientsMetaW_s3.valid := task_s3.valid && (
     sharedReq_s3 && !originalRN_hit_s3 ||
     exclusiveReq_s3 && (peerRNs_hit_s3 || !originalRN_hit_s3) ||
     releaseReq_s3 && originalRN_hit_s3 ||
-    invalidReq_s3 && peerRNs_hit_s3
+    invalidReq_s3 && (originalRN_hit_s3 || peerRNs_hit_s3)
   )
   clientsMetaW_s3.bits.apply(
     lineAddr = reqLineAddr_s3,
