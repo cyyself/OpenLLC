@@ -166,8 +166,15 @@ class SNLinkMonitor(implicit p: Parameters) extends LLCModule with HasCHIOpcodes
   /* IO assignment */
   val rxrspDeact, rxdatDeact = Wire(Bool())
   val rxDeact = rxrspDeact && rxdatDeact
-  Decoupled2LCredit(setSrcID(io.in.tx.req, Mux(reqFromMMIO(io.in.tx.req.bits), io.in.tx.req.bits.srcID, io.nodeID)),
-    io.out.tx.req, LinkState(txState), Some("txreq"))
+  val txreqIn = setSrcID(io.in.tx.req, Mux(reqFromMMIO(io.in.tx.req.bits), io.in.tx.req.bits.srcID, io.nodeID))
+  // ReadNoSnp: the SN sends CompData to ReturnNID with TxnID = ReturnTxnID (CHI E.b 2.5.3, 2.5.4). Both are the
+  // request's own SrcID and TxnID: the Home for this HN's reads (no DMT), the RN for an MMIO read, which is
+  // forwarded with the RN's SrcID and TxnID (the RN sent both return fields as zero)
+  when(io.in.tx.req.bits.opcode === ReadNoSnp) {
+    txreqIn.bits.returnNID := Mux(reqFromMMIO(io.in.tx.req.bits), io.in.tx.req.bits.srcID, io.nodeID)
+    txreqIn.bits.returnTxnID := io.in.tx.req.bits.txnID
+  }
+  Decoupled2LCredit(txreqIn, io.out.tx.req, LinkState(txState), Some("txreq"))
   Decoupled2LCredit(setSrcID(io.in.tx.dat, Mux(datFromMMIO(io.in.tx.dat.bits), io.in.tx.dat.bits.srcID, io.nodeID)),
     io.out.tx.dat, LinkState(txState), Some("txdat"))
   LCredit2Decoupled(io.out.rx.rsp, io.in.rx.rsp, LinkState(rxState), rxrspDeact, Some("rxrsp"), maxLCreditNum)
