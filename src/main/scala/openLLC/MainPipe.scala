@@ -310,6 +310,7 @@ class MainPipe(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
   snp_task_s4.bank := parseAddress(snp_address_s4)._3
   snp_task_s4.replSnp := replace_snoop_s4
   snp_task_s4.txnID := req_s4.reqID
+  snp_task_s4.reqID := req_s4.reqID
   snp_task_s4.doNotGoToSD := true.B
   snp_task_s4.snpVec := VecInit(
     Mux(
