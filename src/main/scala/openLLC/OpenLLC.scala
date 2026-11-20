@@ -21,6 +21,7 @@ import chisel3._
 import chisel3.util._
 import freechips.rocketchip.diplomacy._
 import org.chipsalliance.cde.config.Parameters
+import freechips.rocketchip.amba.axi4.AXI4Bundle
 import coupledL2.tl2chi.{PortIO, CHIIssue}
 
 class OpenLLC(implicit p: Parameters) extends LLCModule with HasClientInfo {
@@ -35,7 +36,8 @@ class OpenLLC(implicit p: Parameters) extends LLCModule with HasClientInfo {
   println(s"[snoop filter] sets:${clientSets} ways:${clientWays}")
 
   val io = IO(new Bundle {
-    val rn = Vec(numRNs, Flipped(new PortIO))
+    val rn = Vec(numExtRNs, Flipped(new PortIO))
+    val dma = cacheParams.dmaPort.map(d => Flipped(new AXI4Bundle(d.axiParams)))
     val sn = new NoSnpPortIO
     val nodeID = Input(UInt())
     val debugTopDown = new Bundle() {
@@ -66,13 +68,24 @@ class OpenLLC(implicit p: Parameters) extends LLCModule with HasClientInfo {
     slice
   }
 
-  for (i <- 0 until numRNs) {
+  for (i <- 0 until numExtRNs) {
     val rnLinkMonitor = Module(new RNLinkMonitor())
     rnLinkMonitor.io.out <> io.rn(i)
     rnLinkMonitor.io.entranceID := i.U
     rnLinkMonitor.io.nodeID := io.nodeID
     mmioDiverger.io.in(i) <> rnLinkMonitor.io.in
     rnXbar.io.in(i) <> mmioDiverger.io.out.cache(i)
+  }
+
+  // Coherent DMA: an AXI4 slave that is RN numRNs - 1, without a CHI link layer
+  cacheParams.dmaPort.foreach { d =>
+    require(numExtRNs >= 1, "OpenLLC: the DMA port needs at least one external RN (clientCaches)")
+    println(s"[DMA port] AXI4 ${d.dataBits}-bit data, ${d.idBits}-bit ID, ${d.entries} lines in flight, node ${numRNs - 1}")
+    val dma = Module(new DMAPort(d))
+    dma.io.axi <> io.dma.get
+    dma.io.hnID := io.nodeID
+    mmioDiverger.io.in(numRNs - 1) <> dma.io.chi
+    rnXbar.io.in(numRNs - 1) <> mmioDiverger.io.out.cache(numRNs - 1)
   }
 
   mmioMerger.io.in.cache <> snXbar.io.out

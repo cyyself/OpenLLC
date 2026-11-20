@@ -49,7 +49,10 @@ case class OpenLLCParam
   hartIds: Seq[Int] = Seq[Int](),
 
   // Network layer SAM
-  sam: Seq[(AddressSet, Int)] = Seq(AddressSet.everything -> 0)
+  sam: Seq[(AddressSet, Int)] = Seq(AddressSet.everything -> 0),
+
+  // Coherent AXI4 DMA port (an internal requester, node numRNs - 1; see DMAPort.scala)
+  dmaPort: Option[DMAPortParams] = None
 ) {
   def toCacheParams: CacheParameters = CacheParameters(
     name = name,
@@ -86,7 +89,9 @@ trait HasOpenLLCParameters {
 
   def mshrs = cacheParams.mshrs
 
-  def numRNs = cacheParams.clientCaches.size
+  // RN ports: the external ones (clientCaches) and, last, the internal DMA requester
+  def numExtRNs = cacheParams.clientCaches.size
+  def numRNs = numExtRNs + (if (cacheParams.dmaPort.isDefined) 1 else 0)
   def inclusion = if (numRNs == 1) "Exclusive" else "Non-inclusive"
 
   def topDownOpt  = if(cacheParams.elaboratedTopDown) Some(true) else None
