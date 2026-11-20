@@ -39,6 +39,9 @@ class RNXbar(implicit p: Parameters) extends LLCModule {
 
   val snpMasks = RegInit(VecInit(Seq.fill(banks)(VecInit(Seq.fill(numRNs)(false.B)))))
   val snpReqs  = RegInit(VecInit(Seq.fill(banks)(0.U.asTypeOf(Valid(new CHISNP())))))
+  // The Home may set RetToSrc in the Snoop request to a single RN only (CHI E.b 4.9). The target that keeps it
+  // (the lowest-numbered one) is chosen when the snoop is accepted, so it does not move as the mask drains.
+  val retToSrcTgtOH = RegInit(VecInit(Seq.fill(banks)(0.U(numRNs.W))))
 
   for (i <- 0 until banks) {
     txreqArbs(i).io.in.zip(io.in.map(_.tx.req)).foreach { case (in, e) =>
@@ -79,13 +82,16 @@ class RNXbar(implicit p: Parameters) extends LLCModule {
       snpReqs(i).valid := true.B
       snpReqs(i).bits  := io.out(i).rx.snp.bits
       snpMasks(i)      := io.snpMasks(i)
+      retToSrcTgtOH(i) := PriorityEncoderOH(io.snpMasks(i).asUInt)
     }
   }
 
   for (j <- 0 until numRNs) {
-    rxsnpArbs(j).io.in.zip(snpReqs).zip(snpMasks).foreach { case ((in, req), mask) =>
-      in.valid := req.valid && mask(j)
-      in.bits  := req.bits
+    for (i <- 0 until banks) {
+      val in = rxsnpArbs(j).io.in(i)
+      in.valid := snpReqs(i).valid && snpMasks(i)(j)
+      in.bits  := snpReqs(i).bits
+      in.bits.retToSrc := snpReqs(i).bits.retToSrc && retToSrcTgtOH(i)(j)
     }
     rxsnpArbs(j).io.out.ready := io.in(j).rx.snp.ready
     io.in(j).rx.snp.valid     := rxsnpArbs(j).io.out.valid
