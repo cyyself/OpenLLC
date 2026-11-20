@@ -119,13 +119,14 @@ class MMIODiverger(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
     in.rx.dat.ready && io.out.uncache.rx.dat.bits.tgtID === i.U }).orR
 }
 
-class MMIOMerger(implicit p: Parameters) extends LLCModule {
+class MMIOMerger(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
   val io = IO(new Bundle() {
     val in = new Bundle() {
       val cache = Flipped(new DecoupledNoSnpPortIO())
       val uncache = Flipped(new DecoupledNoSnpPortIO())
     }
     val out = new DecoupledNoSnpPortIO()
+    val nodeID = Input(UInt(NODEID_WIDTH.W))
   })
 
   val in = io.in
@@ -146,6 +147,21 @@ class MMIOMerger(implicit p: Parameters) extends LLCModule {
   in.cache.rx.dat.bits := out.rx.dat.bits
   in.cache.rx.rsp.valid := out.rx.rsp.valid && !rspToMMIO(out.rx.rsp.bits)
   in.cache.rx.rsp.bits := out.rx.rsp.bits
+
+  // Write data goes to the node that sent the DBID, from the node that sent the request (CHI E.b 2.6.3, Table 3-1).
+  // * A cache slice's NonCopyBackWrData: SNLinkMonitor sends the request with SrcID = this HN, so the data
+  //   gets the same SrcID. (MemUnit builds it from the RN's request, whose TgtID may be another ID of this HN.)
+  // * An RN's MMIO write data: the RN got the DBID with SrcID = this HN (RNLinkMonitor) and sends the data to
+  //   the HN. It goes to the SN that sent the last DBID of an MMIO write: there is one SN behind this port.
+  def isDBID(rsp: CHIRSP): Bool = rsp.opcode === DBIDResp || rsp.opcode === CompDBIDResp ||
+    afterIssueEbOrElse(rsp.opcode === DBIDRespOrd, false.B)
+  val snID = RegEnable(out.rx.rsp.bits.srcID, 0.U(NODEID_WIDTH.W),
+    out.rx.rsp.fire && rspToMMIO(out.rx.rsp.bits) && isDBID(out.rx.rsp.bits))
+  when(in.uncache.tx.dat.valid) {
+    out.tx.dat.bits.tgtID := snID
+  }.otherwise {
+    out.tx.dat.bits.srcID := io.nodeID
+  }
 
   in.uncache.tx.req.ready := out.tx.req.ready
   in.uncache.tx.dat.ready := out.tx.dat.ready

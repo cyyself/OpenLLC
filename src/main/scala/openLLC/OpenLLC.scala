@@ -77,6 +77,7 @@ class OpenLLC(implicit p: Parameters) extends LLCModule with HasClientInfo {
 
   mmioMerger.io.in.cache <> snXbar.io.out
   mmioMerger.io.in.uncache <> mmioDiverger.io.out.uncache
+  mmioMerger.io.nodeID := io.nodeID
   snLinkMonitor.io.in <> mmioMerger.io.out
   snLinkMonitor.io.nodeID := io.nodeID
 

@@ -207,6 +207,9 @@ class MemUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
   txdat.valid := txdatArb.io.out.valid
   txdat.bits := txdatArb.io.out.bits
   txdat.bits.task.chiOpcode := NonCopyBackWrData
+  // The task is built from the RN's request: NonCopyBackWrData must have Resp = 0 (not the CopyBack/snoop data
+  // state). MMIOMerger sets its SrcID to this HN.
+  txdat.bits.task.resp := 0.U
 
   /* Update state */
   when(txreq.fire && (!urgentRead.valid || bypass_ur)) {
@@ -261,9 +264,11 @@ class MemUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
         entry.state.w_dbid := true.B
         entry.state.w_comp := true.B
         entry.task.txnID := memResp.bits.dbID
+        entry.task.tgtID := memResp.bits.srcID // write data goes to the node that sent the DBID
       }.elsewhen(memResp.bits.opcode === DBIDResp) {
         entry.state.w_dbid := true.B
         entry.task.txnID := memResp.bits.dbID
+        entry.task.tgtID := memResp.bits.srcID
       }.elsewhen(memResp.bits.opcode === Comp) {
         entry.state.w_comp := true.B
       }
