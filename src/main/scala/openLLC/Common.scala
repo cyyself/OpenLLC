@@ -117,7 +117,7 @@ class Task(implicit p: Parameters) extends LLCBundle {
 
 }
 
-class TaskWithData(implicit p: Parameters) extends LLCBundle {
+class TaskWithData(implicit p: Parameters) extends LLCBundle with HasCHIOpcodes {
   val task = new Task()
   val data = new DSBlock()
 
@@ -126,7 +126,9 @@ class TaskWithData(implicit p: Parameters) extends LLCBundle {
     dat.tgtID := task.tgtID
     dat.srcID := task.srcID
     dat.txnID := task.txnID
-    dat.homeNID := task.homeNID
+    // HomeNID is only applicable in CompData and DataSepResp and must be zero in other Data messages (CHI E.b 2.5.5)
+    val homeNIDApplicable = task.chiOpcode === CompData || afterIssueCOrElse(task.chiOpcode === DataSepResp, false.B)
+    dat.homeNID := Mux(homeNIDApplicable, task.homeNID, 0.U)
     dat.setFwdState(task.fwdState)
     dat.opcode := task.chiOpcode
     dat.resp := task.resp
@@ -134,6 +136,9 @@ class TaskWithData(implicit p: Parameters) extends LLCBundle {
     dat.be := Fill(BE_WIDTH, true.B)
     dat.data := data.data(beatId).data
     dat.dataID := (beatBytes * beatId * 8).U(log2Ceil(blockBytes * 8) - 1, log2Ceil(blockBytes * 8) - 2)
+    // CCID is Addr[5:4] of the original request in every data packet (CHI E.b 2.10.6)
+    require(blockBytes == 64 && CCID_WIDTH == 2)
+    dat.ccID := task.off(5, 4)
     dat.dataCheck match {
       case Some(x) =>
         x := VecInit((0 until DATACHECK_WIDTH).map(i => data.data(beatId).data(8 * (i + 1) - 1, 8 * i).xorR ^ true.B)).asUInt

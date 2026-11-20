@@ -201,6 +201,7 @@ class MemUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes {
     in.valid := e.valid && e.state.w_datRsp && e.task.chiOpcode === WriteNoSnpFull &&
       e.state.s_issueReq && e.state.w_dbid && !e.state.s_issueDat
     in.bits.task := e.task
+    in.bits.task.off := 0.U // WriteNoSnpFull is line-aligned: CCID = 0
     in.bits.data := e.data
   }
   txdatArb.io.out.ready := txdat.ready
