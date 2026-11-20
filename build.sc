@@ -114,7 +114,9 @@ object OpenLLC extends HasChisel with $file.common.OpenLLCModule {
 
   def openNCBModule: ScalaModule = openNCB
 
-  object test extends SbtTests with TestModule.ScalaTest
+  object test extends SbtTests with TestModule.ScalaTest {
+    override def ivyDeps = super.ivyDeps() ++ Agg(ivy"org.scalatest::scalatest:3.2.19")
+  }
 
   override def scalacOptions = super.scalacOptions() ++ Agg("-deprecation", "-feature")
 

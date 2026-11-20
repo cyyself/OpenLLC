@@ -45,6 +45,7 @@ class ResponseEntry(implicit p: Parameters) extends TaskEntry {
   val data = new DSBlock()
   val beatValids = Vec(beatSize, Bool())
   val is_miss = Bool()
+  val w_wrdata = Bool() // a CopyBack answered with CompDBIDResp: all of its CopyBackWrData has arrived
 }
 
 class ResponseInfo(implicit p: Parameters) extends BlockInfo {
@@ -98,6 +99,11 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
 
   /* Data Structure */
   val buffer = RegInit(VecInit(Seq.fill(mshrs.response)(0.U.asTypeOf(new ResponseEntry()))))
+
+  // CopyBacks answered with CompDBIDResp (the others get Comp): WriteBackFull, WriteCleanFull, and a
+  // WriteEvictOrEvict that misses
+  def sendsCompDBIDResp(opcode: UInt, is_miss: Bool): Bool = opcode === WriteBackFull || opcode === WriteCleanFull ||
+    afterIssueEbOrElse(opcode === WriteEvictOrEvict, false.B) && is_miss
   val txrspArb = Module(new FastArbiter(new Task(), mshrs.response))
   val txdatArb = Module(new FastArbiter(new TaskWithData(), mshrs.response))
 
@@ -128,6 +134,7 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
     entry.data := alloc_s6.bits.data.get
     entry.beatValids := VecInit(Seq.fill(beatSize)(true.B))
     entry.is_miss := alloc_s6.bits.is_miss
+    entry.w_wrdata := true.B
   }
 
   when(canAlloc_s4) {
@@ -137,11 +144,31 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
     entry.task := alloc_s4.bits.task
     entry.beatValids := VecInit(Seq.fill(beatSize)(false.B))
     entry.is_miss := alloc_s4.bits.is_miss
+    entry.w_wrdata := !sendsCompDBIDResp(alloc_s4.bits.task.chiOpcode, alloc_s4.bits.is_miss)
   }
 
   assert(!(full_s6 && alloc_s6.valid || full_s4 && alloc_s4.valid) , "ResponseBuf overflow")
 
   /* Update state */
+  // The DBID given in CompDBIDResp is the entry's reqID. Keep the entry, and with it the reqID and the line
+  // (blockByResp), until all CopyBackWrData beats have arrived: a late beat must not reach the next transaction
+  // that gets the same reqID, and the line must not be snooped before the WriteData arrives (CHI E.b 4.11.2).
+  def handleWriteData(dat: Valid[RespWithData]): Unit = {
+    when(dat.valid && dat.bits.opcode === CopyBackWrData) {
+      val update_vec = buffer.map(e => e.valid && !e.w_wrdata && e.state.s_comp && e.task.reqID === dat.bits.txnID)
+      assert(PopCount(update_vec) < 2.U, "Response task repeated")
+      val canUpdate = Cat(update_vec).orR
+      val update_id = PriorityEncoder(update_vec)
+      when(canUpdate) {
+        val entry = buffer(update_id)
+        val beatId = dat.bits.dataID >> log2Ceil(beatBytes / 16)
+        val newBeatValids = entry.beatValids.asUInt | UIntToOH(beatId, beatSize)
+        entry.beatValids := VecInit(newBeatValids.asBools)
+        entry.w_wrdata := newBeatValids.andR
+      }
+    }
+  }
+
   def handleMemResp(response: Valid[RespWithData], isBypass: Boolean): Unit = {
     when(response.valid) {
       val update_vec = buffer.map(e =>
@@ -261,6 +288,7 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
     }
   }
 
+  handleWriteData(snpData)
   handleMemResp(memData, isBypass = false)
   handleMemResp(memResp)
   handleSnpResp(io.rnRxrsp, snpData)
@@ -294,8 +322,7 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
   txrsp.valid := txrspArb.io.out.valid
   txrsp.bits := txrspArb.io.out.bits
   txrsp.bits.chiOpcode := Mux(
-    txrspArb.io.out.bits.chiOpcode === WriteBackFull || txrspArb.io.out.bits.chiOpcode === WriteCleanFull ||
-    afterIssueEbOrElse(txrspArb.io.out.bits.chiOpcode === WriteEvictOrEvict, false.B) && buffer(txrspArb.io.chosen).is_miss,
+    sendsCompDBIDResp(txrspArb.io.out.bits.chiOpcode, buffer(txrspArb.io.chosen).is_miss),
     CompDBIDResp,
     Comp
   )
@@ -328,7 +355,7 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
 
   /* Dealloc */
   val will_free_vec = buffer.map(e => e.valid && e.state.w_datRsp && e.state.s_comp && e.state.w_compack &&
-    e.state.w_snpRsp && e.state.w_comp && e.state.s_urgentRead)
+    e.state.w_snpRsp && e.state.w_comp && e.state.s_urgentRead && e.w_wrdata)
   buffer.zip(will_free_vec).foreach { case (e, v) =>
     when(v) {
       e.valid := false.B
@@ -355,8 +382,10 @@ class ResponseUnit(implicit p: Parameters) extends LLCModule with HasCHIOpcodes 
   if(cacheParams.enablePerf) {
     val bufferTimer = RegInit(VecInit(Seq.fill(mshrs.response)(0.U(16.W))))
     buffer.zip(bufferTimer).zipWithIndex.map { case ((e, t), i) =>
-        when(e.valid) { t := t + 1.U }
-        when(RegNext(e.valid, false.B) && !e.valid) { t := 0.U }
+        // An entry that waits for a CopyBack's data waits for the RN, which may take any time (CHI E.b 2.6.3)
+        val waitsForRN = e.state.s_comp && !e.w_wrdata
+        when(e.valid && !waitsForRN) { t := t + 1.U }
+        when(RegNext(e.valid, false.B) && !e.valid || waitsForRN) { t := 0.U }
         assert(t < timeoutThreshold.U, "ResponseBuf Leak(id: %d)", i.U)
     }
   }

@@ -6,6 +6,9 @@ init:
 compile:
 	mill -i OpenLLC.compile
 
+unit-test:
+	mill -i OpenLLC.test
+
 test-top-l3:
 	mill -i OpenLLC.test.runMain openLLC.TestTop_L3 -td build --target systemverilog --split-verilog
 
